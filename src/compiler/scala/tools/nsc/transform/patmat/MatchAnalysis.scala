@@ -613,12 +613,13 @@ trait MatchAnalysis extends MatchApproximation {
     }
     case class ValueExample(c: ValueConst) extends CounterExample { override def toString = c.toString }
     case class TypeExample(c: Const)  extends CounterExample { override def toString = "(_ : "+ c +")" }
-    case class NegativeExample(eqTo: Const, nonTrivialNonEqualTo: List[Const]) extends CounterExample {
+    // Exclusions form an unordered conjunction, including when distinct constants render alike.
+    case class NegativeExample(eqTo: Const, nonTrivialNonEqualTo: Set[Const]) extends CounterExample {
       // require(nonTrivialNonEqualTo.nonEmpty, nonTrivialNonEqualTo)
       override def toString = {
         val negation =
           if (nonTrivialNonEqualTo.tail.isEmpty) nonTrivialNonEqualTo.head.toString
-          else nonTrivialNonEqualTo.map(_.toString).sorted.mkString("(", ", ", ")")
+          else nonTrivialNonEqualTo.toList.map(_.toString).sorted.mkString("(", ", ", ")")
         "(x: "+ eqTo +" forSome x not in "+ negation +")"
       }
     }
@@ -894,7 +895,7 @@ trait MatchAnalysis extends MatchApproximation {
                 if (beBrief) Some(WildcardExample)
                 else {
                   val eqTo = equalTo.headOption getOrElse TypeConst(variable.staticTpCheckable)
-                  Some(NegativeExample(eqTo, nonTrivialNonEqualTo))
+                  Some(NegativeExample(eqTo, nonTrivialNonEqualTo.toSet))
                 }
 
               // if uniqueEqualTo contains more than one symbol of the same domain
