@@ -84,6 +84,9 @@ trait Logic extends Debugging  {
     def prepareNewAnalysis(): Unit
 
     trait AbsVar {
+      // Unique within an analysis, in variable creation order.
+      def id: Int
+
       // indicate we may later require a prop for V = C
       def registerEquality(c: Const): Unit
 
@@ -420,7 +423,8 @@ trait Logic extends Debugging  {
       @inline def addAxiom(p: Prop) = eqAxioms += p
 
       debug.patmat("removeVarEq vars: "+ vars)
-      vars.foreach { v =>
+      // Lazy domains allocate symbols, so visit variables in creation order.
+      vars.toList.sortBy(_.id).foreach { v =>
         // if v.domainSyms.isEmpty, we must consider the domain to be infinite
         // otherwise, since the domain fully partitions the type of the value,
         // exactly one of the types (and whatever it implies, imposed separately) must be chosen
@@ -454,7 +458,7 @@ trait Logic extends Debugging  {
 
         // all symbols in a domain are mutually exclusive
         v.groupedDomains.foreach {
-          syms => if (syms.size > 1) addAxiom(AtMostOne(syms.toList))
+          syms => if (syms.size > 1) addAxiom(AtMostOne(syms.toList.sorted))
         }
       }
 
@@ -506,7 +510,7 @@ trait ScalaLogic extends Interface with Logic with TreeAndTypeAnalysis {
       def unapply(v: Var) = Some(v.path)
     }
     class Var(val path: Tree, staticTp: Type) extends AbsVar {
-      private[this] val id: Int = Var.nextId
+      val id: Int = Var.nextId
 
       // private[this] var canModify: Option[Array[StackTraceElement]] = None
       private[this] def ensureCanModify() = {} //if (canModify.nonEmpty) debug.patmat("BUG!"+ this +" modified after having been observed: "+ canModify.get.mkString("\n"))
@@ -532,11 +536,12 @@ trait ScalaLogic extends Interface with Logic with TreeAndTypeAnalysis {
         val subConsts =
           enumerateSubtypes(staticTp, grouped = false)
           .headOption.map { tps =>
-          tps.toSet[Type].map{ tp =>
+          // Register in enumeration order because registration allocates SAT symbol IDs.
+          tps.distinct.map { tp =>
             val domainC = TypeConst(tp)
             registerEquality(domainC)
             domainC
-          }
+          }.toSet
         }
 
         val allConsts =

@@ -52,7 +52,7 @@ trait Solving extends Logic {
 
     class SymbolMapping(symbols: Set[Sym]) {
       val variableForSymbol: Map[Sym, Int] = {
-        symbols.zipWithIndex.map {
+        symbols.toList.sorted.zipWithIndex.map {
           case (sym, i) => sym -> (i + 1)
         }.toMap
       }
@@ -151,14 +151,36 @@ trait Solving extends Logic {
 
       def convertSym(sym: Sym): Lit = symbolMapping.lit(sym)
 
+      // Conversion allocates auxiliary literals, so unordered operands need a stable traversal.
+      def orderedProps(props: Set[Prop]): List[Prop] = {
+        // Length prefixes keep nested operand boundaries distinct without rendered names or identity hashes.
+        def childrenKey(props: Set[Prop]): List[Int] =
+          props.toList.map(key).sortWith(Ordering.Iterable[Int].lt).flatMap(k => k.length :: k)
+
+        def key(prop: Prop): List[Int] = prop match {
+          case False          => List(0)
+          case True           => List(1)
+          case sym: Sym       => List(2, symbolMapping.lit(sym).v)
+          case Not(p)         => 3 :: key(p)
+          case And(ops)       => 4 :: childrenKey(ops)
+          case Or(ops)        => 5 :: childrenKey(ops)
+          case AtMostOne(ops) => 6 :: ops.map(sym => symbolMapping.lit(sym).v)
+          case _: Eq          => throw new MatchError(prop)
+        }
+
+        props.toList.map(p => (p, key(p))).sortWith { (a, b) =>
+          Ordering.Iterable[Int].lt(a._2, b._2)
+        }.map(_._1)
+      }
+
       def apply(p: Prop): Solvable = {
 
         def convert(p: Prop): Option[Lit] = {
           p match {
             case And(fv)  =>
-              Some(and(fv.flatMap(convert)))
+              Some(and(orderedProps(fv).flatMap(convert).toSet))
             case Or(fv)   =>
-              Some(or(fv.flatMap(convert)))
+              Some(or(orderedProps(fv).flatMap(convert).toSet))
             case Not(a)   =>
               convert(a).map(not)
             case sym: Sym =>
@@ -364,7 +386,7 @@ trait Solving extends Logic {
         case And(props) =>
           // scala/bug#6942:
           // CNF(P1 /\ ... /\ PN) == CNF(P1) ++ CNF(...) ++ CNF(PN)
-          props.iterator.map(cnfFor).reduce(_ ++ _)
+          cnfTransformer.orderedProps(props).iterator.map(cnfFor).reduce(_ ++ _)
         case p          =>
           cnfFor(p)
       }
@@ -442,7 +464,13 @@ trait Solving extends Logic {
           else models
         }
 
-      val tseitinSolutions = findAllModels(solvable.cnf, Nil)
+      // A bounded search must visit the same clauses before exhausting its model budget.
+      val orderedClauses = solvable.cnf.sortWith { (left, right) =>
+        val a = left.toList.map(_.v).sorted
+        val b = right.toList.map(_.v).sorted
+        Ordering.Iterable[Int].lt(a, b)
+      }
+      val tseitinSolutions = findAllModels(orderedClauses, Nil)
       tseitinSolutions.map(_.projectToSolution(solvable.symbolMapping.symForVar))
     }
 

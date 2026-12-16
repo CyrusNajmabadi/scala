@@ -37,7 +37,10 @@ object TestSolver extends Logic with Solving {
 
     case class Tree(name: String)
 
+    private var nextVarId = 0
+
     class Var(val x: Tree) extends AbsVar {
+      val id: Int = { nextVarId += 1; nextVarId }
 
       override def equals(other: scala.Any): Boolean = other match {
         case that: Var => this.x == that.x
